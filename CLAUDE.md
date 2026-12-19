@@ -1,0 +1,137 @@
+# Robot balancín seguidor de línea (ESP32) — contexto del proyecto
+
+Laboratorio N°2 de Fundamentos de Robótica (USACH, 2.º semestre 2026). Robot de dos ruedas que se
+equilibra solo (péndulo invertido sobre ruedas) con control PID, y que después debe seguir una
+línea negra y manejarse desde una app Android por Bluetooth.
+
+Habla siempre en **español**, en lenguaje simple y paso a paso: quien trabaja aquí está aprendiendo
+electrónica y control. Antes de pedir que se energice el robot, explica qué se va a probar y qué
+debería verse.
+
+## Estado actual (19-12-2026)
+
+- **Equilibrio + PI de velocidad funcionando**: 35,81 s de controlador activo; entre 2,8 y 25,5 s,
+  ángulo RMS 0,64° e inclinación máxima 1,84°. Meta siguiente: 3 ensayos de 60 s sin tocar el robot.
+- Firmware actual: `src/balancin/main.cpp` (antes `Balancin_32mm_Final.ino`, REV 2026-12-19b).
+  Añade `BUSCAR 1/0` (monitor para ubicar el punto de equilibrio antes de CAL) y `AUTOTRIM 1/0`
+  (aprende el TRIM mientras el robot equilibra). Esta revisión aún **no se ha compilado**:
+  lo primero es `pio run` y corregir lo que falle.
+- **Seguimiento de línea**: aún no integrado al firmware. Hay un programa de prueba en
+  `src/pruebas/curva_sensor_linea/` para obtener la curva de calibración del sensor.
+- La app Android no existe todavía; se prueba con "Serial Bluetooth Terminal" (Android).
+
+## Hardware
+
+| Elemento | Detalle |
+|---|---|
+| Microcontrolador | ESP32 clásico de 30 pines (placa tipo HW-394, ESP32 Dev Module). Bluetooth clásico SPP "Balancin_PID" |
+| IMU | MPU-6050 (I2C 0x68, respaldo 0x69). Montaje invertido; rotación sobre X |
+| Driver | TB6612FNG. VM = 6 V (buck-boost), VCC lógica = 3,3 V |
+| Motores | 2 × N20 6 V 300 RPM con encoder magnético (placa H949). Torque de bloqueo ≈ 0,0403 N·m c/u |
+| Encoders | Cuadratura ×4: **1440 cuentas por vuelta de rueda** (medido 1438–1442) |
+| Ruedas | **32 mm** de diámetro, 3,06 g y 3,07 g |
+| Sensor de línea | HY-S301 (8 sensores IR reflectivos, NO son TCRT5000). Se usan los 6 centrales D2–D7, analógicos. D1 y D8 sin conexión |
+| Alimentación | LiPo 2S 7,4 V → interruptor → buck-boost (6,0 V → VM) y step-down MINI-360 (5,0 V → VIN del ESP32). GND común |
+| Masa | Robot completo 274 g; cuerpo ≈ 268 g. Altura del centro de masa estimada 6 cm (falta medir) |
+| Chasis | Torre impresa en PLA, 4 niveles de 96 × 66 mm, apernada con M3. Batería arriba. Sensor de línea en porta-sensor flotante con patines |
+
+### Pines (fuente de verdad: `Manual_Balancin_32mm`)
+
+| Señal | Izquierdo (A) | Derecho (B) |
+|---|---|---|
+| PWM | 25 | 14 |
+| IN1 | 26 | 13 |
+| IN2 | 27 | 4 |
+| Encoder A | 16 | 18 |
+| Encoder B | 19 | 17 |
+| STBY (común) | 23 | 23 |
+
+MPU-6050: SDA 21, SCL 22. Sensor de línea (cuando se integre): D2→36 (VP), D3→39 (VN), D4→34,
+D5→35, D6→32, D7→33. Todos los sensores, encoders y la lógica del puente H van a **3,3 V**.
+
+Pines que NO se deben usar: 6–11 (flash), 12 (arranque), 1 y 3 (USB/TX0-RX0). D2 también es de
+arranque: evitar cargas que lo fuercen al encender.
+
+### Constantes de signo verificadas
+
+```
+MOTOR_L_SIGN = -1; MOTOR_R_SIGN = -1;
+ESIGN -1 1   (encoder izquierdo cuenta al revés por el montaje en espejo)
+FWD_AXIS = 1; FWD_SIGN = -1; UP_AXIS = 2; UP_SIGN = -1;
+```
+
+Si se cambia un cable o un motor, rehacer el diagnóstico (TEST / ENC) antes de tocar ganancias.
+
+## Arquitectura de control
+
+- **Lazo interno, PID angular** (200 Hz, Ts = 5 ms): `e = θ − θ_ref` (rad);
+  `u = Kp·e + Ki·∫e dt + Kd·ω_filtrada`. Derivada sobre la medición (giroscopio) con filtro N = 100 s⁻¹.
+  Salida en voltios, saturada a ±6 V, anti-windup por sujeción, compensación de zona muerta (PWM mínimo 30).
+- **Lazo externo, PI de velocidad** (cada 20 ms): `e_v = v_ref − v` → corrección de referencia en
+  grados, limitada por MAXANG (0,6°). Velocidad desde encoders, filtrada con τ = 60 ms.
+- **Estimación del ángulo**: filtro complementario α = 0,98 (acelerómetro + giroscopio), con CAL que
+  mide offset y sesgo del giroscopio con el robot quieto en su equilibrio.
+- **Seguridad**: caída > 30° desarma; ARM solo si está a menos de 6° de TRIM y quieto; si se armó por
+  Bluetooth, la desconexión desarma; STOP manual; fallo de periodo de control o de IMU → fallo fatal.
+- **Pendiente (línea)**: PD de seguimiento de línea (sugerido en el informe Kp = 3 V/m, Kd = 4,5 V·s/m,
+  salida ±0,5 V, filtro N = 30) que se suma/resta a cada motor: `u_izq = u + u_d`, `u_der = u − u_d`.
+  Error de línea por promedio ponderado de los 6 sensores normalizados (separación 12 mm entre
+  sensores). Sobre blanco la lectura es baja y sobre negro alta. El pin IR del HY-S301 va a **+3,3 V**
+  (con IR a GND la salida queda fija). Pérdida de línea > 300 ms ⇒ detener avance sin desarmar.
+
+## Ganancias de referencia (las que lograron 35,8 s)
+
+| Lazo | Kp | Ki | Kd | Otros |
+|---|---|---|---|---|
+| Angular (PID) | 16,5 | 450 | 0,005 | salida ±6 V |
+| Velocidad (PI) | 6 | 3,14 | — | MAXANG 0,6° |
+
+Ajustes por comando quedan en RAM. Cambiar **una ganancia por ensayo** y registrar telemetría.
+
+## Puesta en marcha (comandos por Monitor Serie 115200 LF o Bluetooth)
+
+```
+STOP
+TELEM 0
+BUSCAR 1        (ubicar el punto de equilibrio; luego BUSCAR 0)
+CAL             (robot quieto en su equilibrio)
+ESIGN -1 1
+CPR 1440 1440
+PID 16.5 450 0.005
+VPI 6 3.14
+MAXANG 0.6
+DEAD 30 30
+GAIN 1 1
+RAMP 255
+VEL 0
+STATUS
+TELEM 1
+ARM
+AUTOTRIM 1      (opcional; cuando TRIM se estabilice, AUTOTRIM 0 y anotar el valor)
+```
+
+CAL vuelve TRIM a 0: después de cada CAL, enviar `TRIM <valor aprendido>`.
+
+## Cómo trabajar en este proyecto
+
+- Compilar: `pio run -e balancin`. Subir: `pio run -e balancin -t upload`.
+  Si `pio` no está en el PATH, usar `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`.
+- El monitor serie es interactivo: pídele a la persona que lo abra (`pio device monitor -e balancin`
+  o el botón de PlatformIO). Los registros quedan en `logs/` (filtro `log2file`): léelos para
+  analizar telemetría (ángulo, referencia, P/I/D, voltaje, velocidades).
+- Datos de telemetría: una línea cada 40 ms con campos `nombre:valor` separados por tabulación.
+- No bajar protecciones (FALL_LIMIT, ARM_LIMIT, watchdog) para "hacer que funcione".
+- Seguridad eléctrica: **nunca USB y batería alimentando el ESP32 a la vez**. Para ver el monitor con
+  motores, desconectar MINI-360 OUT+ de VIN (ESP32 por USB, batería solo al buck-boost), o usar
+  Bluetooth. Pruebas de motores primero con las ruedas en el aire.
+- Guiarse siempre por la serigrafía de las placas, no por el color de los cables (los colores del
+  cable del encoder no siguen el orden esperado: M1 blanco, GND azul, C1 verde, C2 amarillo, VCC negro, M2 rojo).
+- Si la placa no aparece como puerto COM: instalar el driver USB del conversor de la placa (CH340 o CP210x).
+
+## Informe
+
+El informe (Laboratorio_N_2.pdf) tiene: Introducción, Objetivos, Marco teórico (modelo del péndulo,
+PID y cascada, fusión de sensores, seguimiento de línea, PWM y puente H), Presentación del problema,
+Solución (simulación Simulink, diseño mecánico, electrónica y mapa de pines), Conclusiones,
+Referencias, Anexo I (código) y Anexo II (modelo dinámico y sintonización). Falta: resultados
+experimentales, gráficos de sintonización, Conclusiones y Resumen. Guardar PDFs de referencia en `docs/`.
