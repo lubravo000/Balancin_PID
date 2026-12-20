@@ -14,8 +14,8 @@ debería verse.
   ángulo RMS 0,64° e inclinación máxima 1,84°. Meta siguiente: 3 ensayos de 60 s sin tocar el robot.
 - Firmware actual: `src/balancin/main.cpp` (antes `Balancin_32mm_Final.ino`, REV 2026-12-19b).
   Añade `BUSCAR 1/0` (monitor para ubicar el punto de equilibrio antes de CAL) y `AUTOTRIM 1/0`
-  (aprende el TRIM mientras el robot equilibra). Esta revisión aún **no se ha compilado**:
-  lo primero es `pio run` y corregir lo que falle.
+  (aprende el TRIM mientras el robot equilibra). **Compila** (19-12-2026, core Arduino 3.x de
+  pioarduino; RAM 13,7 %, flash 36,6 %), pero aún **no se ha probado en el robot**.
 - **Seguimiento de línea**: aún no integrado al firmware. Hay un programa de prueba en
   `src/pruebas/curva_sensor_linea/` para obtener la curva de calibración del sensor.
 - La app Android no existe todavía; se prueba con "Serial Bluetooth Terminal" (Android).
@@ -57,8 +57,17 @@ arranque: evitar cargas que lo fuercen al encender.
 ```
 MOTOR_L_SIGN = -1; MOTOR_R_SIGN = -1;
 ESIGN -1 1   (encoder izquierdo cuenta al revés por el montaje en espejo)
-FWD_AXIS = 1; FWD_SIGN = -1; UP_AXIS = 2; UP_SIGN = -1;
+FWD_AXIS = 0; FWD_SIGN = 1; UP_AXIS = 2; UP_SIGN = 1;   (19-12-2026, medido con IMU 1 y TEST)
 ```
+
+La IMU cambió de montaje respecto de la corrida de 35,8 s (antes FWD_AXIS = 1, UP_SIGN = -1,
+invertida): ahora Z apunta hacia arriba y el giro de inclinación es sobre Y. Es un clon
+(WHO_AM_I = 0x72) y su |a| en reposo es ≈ 0,9 g, cerca del límite 0,85 g de CAL y del filtro.
+Con FWD_SIGN = -1, TEST 60 60 hacía girar las ruedas hacia el lado de ángulo negativo (al revés):
+se cambió a +1 para no tocar los signos de motor/encoder ya verificados. Convención: ángulo
+positivo = inclinado hacia donde avanzan las ruedas con PWM positivo. **Confirmado con TEST
+(19-12-2026)**: las ruedas avanzan hacia el lado de ángulo positivo, que es el "adelante" físico.
+Cualquier TRIM anotado antes del remontaje de la IMU ya no sirve: aprender uno nuevo.
 
 Si se cambia un cable o un motor, rehacer el diagnóstico (TEST / ENC) antes de tocar ganancias.
 
@@ -81,9 +90,12 @@ Si se cambia un cable o un motor, rehacer el diagnóstico (TEST / ENC) antes de 
 
 ## Ganancias de referencia (las que lograron 35,8 s)
 
+Mejor resultado al 19-12-2026 (IMU remontada): **Kd = 0,05** → 96 s sin lazo de velocidad, RMS 0,76°.
+Historia completa y razonamiento en `docs/Bitacora_sintonizacion_PID.md`.
+
 | Lazo | Kp | Ki | Kd | Otros |
 |---|---|---|---|---|
-| Angular (PID) | 16,5 | 450 | 0,005 | salida ±6 V |
+| Angular (PID) | 16,5 | 450 | 0,05 (antes 0,005) | salida ±6 V |
 | Velocidad (PI) | 6 | 3,14 | — | MAXANG 0,6° |
 
 Ajustes por comando quedan en RAM. Cambiar **una ganancia por ensayo** y registrar telemetría.

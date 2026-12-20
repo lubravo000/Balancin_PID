@@ -48,12 +48,16 @@ constexpr int MOTOR_R_SIGN = -1;
 int ENC_L_SIGN = -1;
 int ENC_R_SIGN = 1;
 
-// Orientacion MPU6050: rotacion en X, montaje invertido
-constexpr int FWD_AXIS = 1;
-constexpr int FWD_SIGN = -1;
+// Orientacion MPU6050 (medida con IMU 1 el 19-12-2026): de pie az=+0.9 g (Z hacia arriba,
+// ya NO invertido); la inclinacion se ve en ax y la rotacion en gy.
+// FWD_SIGN=+1: verificado con TEST 60 60 (ruedas al aire): angulo positivo = inclinado
+// hacia el lado al que avanzan las ruedas con PWM positivo (asi el PID las mete debajo).
+// Antes (montaje invertido, rotacion en X): FWD_AXIS=1, FWD_SIGN=-1, UP_SIGN=-1.
+constexpr int FWD_AXIS = 0;
+constexpr int FWD_SIGN = 1;
 
 constexpr int UP_AXIS = 2;
-constexpr int UP_SIGN = -1;
+constexpr int UP_SIGN = 1;
 
 // ==================================================
 // PARAMETROS DEL ROBOT
@@ -122,6 +126,7 @@ bool calibrating = false;
 constexpr int CAL_SAMPLES = 400;
 int calCount = 0;
 float calSumA = 0, calSumG = 0, calMinA = 0, calMaxA = 0;
+float calFiltA = 0;   // angulo suavizado (~50 ms) solo para detectar movimiento en CAL
 
 float iOut = 0;
 float dFilt = 0;
@@ -184,6 +189,7 @@ struct Snapshot {
   int pwmL, pwmR;
   uint32_t timeUs;
   bool arm, fatal, imuOK, calOK, calActive;
+  float acc[3], gyr[3];   // lectura cruda MPU: g y grados/s (diagnostico IMU)
   char status[56];
 };
 
@@ -191,6 +197,8 @@ struct IMU {
   float a[3];
   float g[3];
 };
+IMU lastImu{};          // ultima lectura valida (solo tarea de control)
+bool imuRawOn=false;    // IMU 1/0: monitor de ejes crudos (solo tarea de comunicaciones)
 
 enum Kind {
   ARM, CAL, P, I, D, PID, TRIM, RESET_PID,
@@ -511,8 +519,12 @@ void calibrationStep(const IMU &m) {
   }
   calSumA += a;
   calSumG += pitchGyro(m);
-  calMinA = fminf(calMinA, a);
-  calMaxA = fmaxf(calMaxA, a);
+  // El ruido del acelerometro (clon 0x72) supera 2 deg pico a pico en 400 muestras crudas
+  // aunque el robot este quieto: el limite de 2 deg se aplica a un angulo suavizado
+  // (tau ~50 ms), que sigue detectando cualquier movimiento real de la mano.
+  calFiltA = (calCount == 0) ? a : calFiltA + 0.1f * (a - calFiltA);
+  calMinA = fminf(calMinA, calFiltA);
+  calMaxA = fmaxf(calMaxA, calFiltA);
   if (calMaxA - calMinA > 2 * DEG) {
     calibrating = false;
     calibrated = false;
@@ -702,6 +714,10 @@ void publish() {
   snap.calActive = calibrating;
   snap.gyro = omega / DEG;
   snap.v = motorV;
+  for (int j = 0; j < 3; j++) {
+    snap.acc[j] = lastImu.a[j];
+    snap.gyr[j] = lastImu.g[j] / DEG;
+  }
 
   snap.l = encL * ENC_L_SIGN;
   snap.r = encR * ENC_R_SIGN;
@@ -980,6 +996,7 @@ void help(Stream &s) {
   s.println("EZERO: reiniciar solo contadores de diagnostico");
   s.println("TELEM 0: pausar graficas; TELEM 1: reanudar");
   s.println("BUSCAR 1: monitor de angulo para ubicar el equilibrio; BUSCAR 0: salir");
+  s.println("IMU 1: ejes crudos del MPU (orientacion); IMU 0: salir");
   s.println("AUTOTRIM 1: con ARM, TRIM se ajusta solo al equilibrio real; AUTOTRIM 0: fijar");
   s.println("HELP: mostrar comandos");
 
@@ -1165,6 +1182,14 @@ void parseCommand(
       s.println("El punto de equilibrio es donde casi se sostiene solo y 'quieto=SI'.");
       s.println("Antes de CAL: mantenerlo ahi y enviar CAL. Despues de CAL, el angulo ahi debe ser ~0.");
     } else s.println("BUSCAR OFF");
+    return;
+  }
+  if (!b && a && !strcmp(op,"IMU") && (!strcmp(a,"0") || !strcmp(a,"1"))) {
+    imuRawOn=strcmp(a,"1")==0;
+    if (imuRawOn) {
+      telemetryOn=false;
+      s.println("IMU ON: ejes crudos. ax/ay/az en g (quieto: el eje vertical marca ~1), gx/gy/gz en grados/s.");
+    } else s.println("IMU OFF");
     return;
   }
   if (getSnapshot().fatal) {
@@ -1403,6 +1428,16 @@ void commTask(void *) {
         Serial.println(g);
         if (connected) BT.println(g);
       }
+      // IMU: ejes crudos para revisar la orientacion del sensor
+      static uint32_t lastRaw = 0;
+      if (imuRawOn && millis() - lastRaw >= 200) {
+        lastRaw = millis();
+        char g[140];
+        snprintf(g, sizeof(g), "IMU ax=%+5.2f ay=%+5.2f az=%+5.2f g | gx=%+7.1f gy=%+7.1f gz=%+7.1f deg/s",
+                 x.acc[0], x.acc[1], x.acc[2], x.gyr[0], x.gyr[1], x.gyr[2]);
+        Serial.println(g);
+        if (connected) BT.println(g);
+      }
       // AUTOTRIM: informar el TRIM aprendido cada 2 s
       if (x.autoT && x.arm && millis() - lastTrimMsg >= 2000) {
         lastTrimMsg = millis();
@@ -1444,7 +1479,7 @@ void setup() {
   }
 
   Serial.begin(115200);
-  btOK = BT.begin("Balancin_PID");
+  btOK = static_cast<bool>(BT.begin("Balancin_PID"));  // core 3.x devuelve BTStatus
   Serial.println(btOK ? "Bluetooth: Balancin_PID" : "Bluetooth no disponible; USB activo");
 
   Serial.println("=========================");
@@ -1651,6 +1686,7 @@ void loop() {
   );
 
   imuValid = true;
+  lastImu = m;
   rawAngle = accelAngle(m);
   omega = pitchGyro(m) - (calibrated ? gyroBias : 0);
 
