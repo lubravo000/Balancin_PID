@@ -142,6 +142,25 @@ El intento de Kd 0,1 previo al ensayo C se descartó: el comando `PID` fue recha
 
 Los empujones de hasta 8° se recuperan en 1–3 s. Los de 12–15° también se recuperan, pero oscilan durante 8–17 s antes de calmarse. El último pasó los 30° con el voltaje saturado 0,7 s y desarmó el robot.
 
+### Ensayos de repetibilidad (configuración G, sin tocar el robot)
+
+| Ensayo | Duración | Qué pasó |
+| --- | --- | --- |
+| H1 | 1,7 s | ARM con −4,6° de inclinación: oscilación de ±10° desde el inicio y caída |
+| H2 | 120,8 s | 78 s en calma (RMS 0,12–0,45°); luego oscilación espontánea de ±14° durante 22 s, se recuperó y cayó a los 120 s |
+| H3 | 76,9 s | 52 s en calma; luego oscilación espontánea de ±14° hasta el final |
+| H4 | 7,1 s | No válido: robot sostenido en el aire con el control armado (ruedas al máximo; AUTOTRIM llevó TRIM a ~3°) |
+| H5 | 5,0 s | ARM con −3,6° y el robot en movimiento: caída |
+| H6 | 69,7 s | En calma todo el tiempo (RMS 0,12–0,30°); detenido con STOP |
+
+**Resultado:** tres ensayos superaron 60 s sin tocar el robot (H2, H3 y H6), lo que cumple la meta de duración. Pero en dos de ellos apareció una oscilación grande que se sostiene sola.
+
+**Diagnóstico de la oscilación espontánea.** En su inicio no hay ningún golpe: la oscilación crece de ±0,5° a ±4° en ~1,5 s. La referencia que entrega el lazo de velocidad oscila hasta ±2° **en fase con el ángulo**. Por ejemplo, cuando el ángulo llega a +4,5°, la referencia sube a +3,2°, así que el lazo angular ve un error de solo 1,3° y corrige poco. Con VPI 11,5, el lazo de velocidad le quita amortiguamiento al lazo angular. Con VPI 6 (ensayo F) no aparecían estas rachas, pero el robot derivaba. El paso siguiente es un valor intermedio, VPI 9.
+
+**Diagnóstico de las caídas cortas.** Ocurren cuando se arma con el robot inclinado más de 3° o en movimiento (H1, H5). El firmware permite armar hasta 6°, y ese límite no se cambia; el procedimiento es armar con el ángulo dentro de ±1° y el robot quieto. Si hay que levantar el robot, primero se envía STOP: armado y en el aire, las ruedas van al máximo y AUTOTRIM aprende un TRIM falso (H4).
+
+**Ensayo I (VPI 9 3,14).** El robot equilibró 1 min 15 s (75 s), según lo informado por la persona. No hay registro de telemetría, así que no se puede saber si aparecieron rachas. Con este ensayo hay cuatro corridas de más de 60 s sin tocar el robot (H2, H3, H6 e I), y se da por cumplida la meta de equilibrio. Falta un ensayo registrado con VPI 9 para elegir entre 9 y 11,5.
+
 ## Registro de ensayos de equilibrio
 
 El mejor resultado es el ensayo 2 (Kd = 0,05): 96 s, RMS 0,76°, máximo 2,8°. Los registros están en `logs/` del repositorio local; la carpeta no se sube a GitHub.
