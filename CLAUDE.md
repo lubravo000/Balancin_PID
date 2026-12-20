@@ -16,8 +16,13 @@ debería verse.
   Añade `BUSCAR 1/0` (monitor para ubicar el punto de equilibrio antes de CAL) y `AUTOTRIM 1/0`
   (aprende el TRIM mientras el robot equilibra). **Compila** (19-12-2026, core Arduino 3.x de
   pioarduino; RAM 13,7 %, flash 36,6 %), pero aún **no se ha probado en el robot**.
-- **Seguimiento de línea**: aún no integrado al firmware. Hay un programa de prueba en
-  `src/pruebas/curva_sensor_linea/` para obtener la curva de calibración del sensor.
+- **Seguimiento de línea**: aún no integrado al firmware. Curva del sensor medida el 20-12-2026
+  con `src/pruebas/curva_sensor_linea/` (datos en `docs/datos/`, gráficos en `docs/figuras/`):
+  rango lineal −16 a +20 mm, ganancia 1,38 mm medidos por mm real, desfase −4,1 mm (error cero con
+  la línea a +3 mm), satura en ±25–30 mm y pierde la línea más allá de ±30 mm. Contraste bajo:
+  blanco ≈ 3500–3600 y negro ≈ 4095 cuentas (los 6 LED IR encienden); muy sensible a la altura.
+  Calibración usada: `calBlanco = {3485, 3519, 3577, 3626, 3617, 3573}`, `calNegro = 4095` en los 6.
+  Por la ganancia 1,38, el Kp de línea del informe (3 V/m) equivale a ~2,2 V/m.
 - La app Android no existe todavía; se prueba con "Serial Bluetooth Terminal" (Android).
 
 ## Hardware
