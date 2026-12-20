@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dónde poner el robot</title>
+<meta name="claude:search" content="Guía ilustrada, vista desde arriba, para calibrar y medir la curva de un sensor de línea de 6 sensores infrarrojos sobre una hoja blanca con cinta negra y marcas cada 4 mm. Muestra dónde va el robot en la calibración y en cada medición.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Inter:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8eef6);--sky:#4fb3e8;--acc:#ff7a1a;--paper:#ffffff;--soft:light-dark(#eef6fc,#13263c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--sky);color:#0b1726;padding:28px 16px}
+header div,main{max-width:1000px;margin:0 auto}
+h1{font:600 clamp(30px,5vw,46px)/1.05 Outfit,sans-serif;margin:0 0 8px}
+header p{margin:0;max-width:62ch}
+main{padding:8px 16px 40px}
+section{margin-top:28px}
+h2{font:600 26px/1.15 Outfit,sans-serif;margin:0 0 6px}
+ol{padding-left:1.3em;margin:8px 0 0}li{margin:4px 0}
+svg{width:100%;height:auto;display:block;background:var(--soft);border-radius:12px;margin-top:12px}
+b{color:var(--acc)}
+</style>
+</head>
+<body>
+<header><div>
+<h1>Dónde poner el robot</h1>
+<p>Vista desde arriba. La cinta negra va <strong>debajo del robot, de adelante hacia atrás</strong>, como cuando sigue la línea. La tira de sensores queda <strong>atravesada</strong> sobre la cinta.</p>
+</div></header>
+<main>
+<section>
+<h2>1. Calibración (comando C)</h2>
+<svg viewBox="0 0 800 430" role="img" aria-label="Calibración: el robot cruza la cinta de lado a lado">
+  <rect x="60" y="20" width="680" height="390" fill="#fff" stroke="#9fb3c8" rx="6"/>
+  <text x="80" y="48" font-size="18" fill="#5a6b7d">hoja blanca</text>
+  <rect x="385" y="20" width="30" height="390" fill="#111"/>
+  <text x="425" y="400" font-size="18" fill="#111">cinta negra</text>
+  <!-- robot -->
+  <g transform="translate(400,0)">
+    <rect x="-110" y="150" width="220" height="150" rx="10" fill="#4fb3e8" fill-opacity=".35" stroke="#2a7fb0" stroke-width="3"/>
+    <rect x="-138" y="185" width="24" height="80" rx="5" fill="#333"/><rect x="114" y="185" width="24" height="80" rx="5" fill="#333"/>
+    <text x="0" y="238" font-size="20" text-anchor="middle" fill="#10223a">robot</text>
+    <rect x="-95" y="112" width="190" height="30" rx="6" fill="#1b4d2e"/>
+    <g fill="#ffd34d">
+      <circle cx="-75" cy="127" r="8"/><circle cx="-45" cy="127" r="8"/><circle cx="-15" cy="127" r="8"/>
+      <circle cx="15" cy="127" r="8"/><circle cx="45" cy="127" r="8"/><circle cx="75" cy="127" r="8"/>
+    </g>
+    <text x="0" y="100" font-size="17" text-anchor="middle" fill="#10223a">tira de sensores (adelante)</text>
+  </g>
+  <!-- flecha doble -->
+  <g stroke="#ff7a1a" stroke-width="6" fill="#ff7a1a">
+    <line x1="190" y1="340" x2="610" y2="340"/>
+    <polygon points="170,340 200,322 200,358" stroke="none"/><polygon points="630,340 600,322 600,358" stroke="none"/>
+  </g>
+  <text x="400" y="378" font-size="19" text-anchor="middle" fill="#ff7a1a" font-weight="600">desliza de lado a lado, 2 o 3 veces, en 5 s</text>
+</svg>
+<ol>
+<li>Sostén el robot <b>derecho</b>, como cuando equilibra, con los patines del sensor apoyados en la hoja.</li>
+<li>Empieza con el sensor sobre el blanco, al lado de la cinta.</li>
+<li>Escribe <b>C</b> y desliza el robot de lado, cruzando la cinta, hasta que cada sensor haya pasado por el negro.</li>
+</ol>
+</section>
+
+<section>
+<h2>2. Mediciones (P=-40 … P=40)</h2>
+<svg viewBox="0 0 800 430" role="img" aria-label="Medición: la marca del porta-sensor sobre la rayita del número">
+  <rect x="20" y="20" width="760" height="390" fill="#fff" stroke="#9fb3c8" rx="6"/>
+  <rect x="385" y="20" width="30" height="390" fill="#111"/>
+  <!-- rayitas cada 4 mm: -40..40 -> 21 marcas, 17 px por 4 mm -->
+  <g stroke="#10223a" stroke-width="2" font-size="13" fill="#10223a" text-anchor="middle">
+    <line x1="60" y1="330" x2="740" y2="330"/>
+  </g>
+  <g id="ticks"></g>
+  <!-- robot con la marca en -12 -->
+  <g transform="translate(349,0)">
+    <rect x="-110" y="150" width="220" height="120" rx="10" fill="#4fb3e8" fill-opacity=".35" stroke="#2a7fb0" stroke-width="3"/>
+    <rect x="-95" y="112" width="190" height="30" rx="6" fill="#1b4d2e"/>
+    <g fill="#ffd34d">
+      <circle cx="-75" cy="127" r="8"/><circle cx="-45" cy="127" r="8"/><circle cx="-15" cy="127" r="8"/>
+      <circle cx="15" cy="127" r="8"/><circle cx="45" cy="127" r="8"/><circle cx="75" cy="127" r="8"/>
+    </g>
+    <text x="-15" y="100" font-size="15" text-anchor="middle" fill="#10223a">D4</text>
+    <text x="15" y="100" font-size="15" text-anchor="middle" fill="#10223a">D5</text>
+    <line x1="0" y1="112" x2="0" y2="330" stroke="#ff7a1a" stroke-width="4" stroke-dasharray="10 7"/>
+    <circle cx="0" cy="127" r="7" fill="#ff7a1a"/>
+    <text x="0" y="215" font-size="17" text-anchor="middle" fill="#10223a">tu marca</text>
+  </g>
+  <text x="400" y="395" font-size="19" text-anchor="middle" fill="#ff7a1a" font-weight="600">ejemplo: marca sobre la rayita −12 → escribe P=-12</text>
+</svg>
+<ol>
+<li>La cinta y la hoja <b>no se mueven</b>. Solo mueves el robot de lado.</li>
+<li>Pon <b>tu marca</b> (entre D4 y D5) justo encima de la rayita del número que vas a escribir.</li>
+<li>Robot derecho y quieto, patines apoyados. Escribe el número y espera la línea <b>CSV</b> antes de moverlo.</li>
+<li>Usa siempre el mismo sentido: rayitas negativas a un lado de la cinta, positivas al otro.</li>
+</ol>
+</section>
+</main>
+<script>
+{
+const g=document.getElementById('ticks');let s='';
+for(let mm=-40;mm<=40;mm+=4){const x=400+mm*4.25;const big=mm%20===0;
+s+=`<line x1="${x}" y1="${big?312:320}" x2="${x}" y2="340" stroke="#10223a" stroke-width="2"/>`;
+if(mm%20===0||mm===-12)s+=`<text x="${x}" y="362" font-size="14" text-anchor="middle" fill="${mm===-12?'#ff7a1a':'#10223a'}">${mm}</text>`;}
+g.innerHTML=s;
+}
+</script>
+</body>
+</html>

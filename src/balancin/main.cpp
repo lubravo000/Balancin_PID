@@ -1,3 +1,9 @@
+// REV 2026-12-20: seguimiento de linea (sensor HY-S301, 6 sensores centrales).
+//   LINEA 1/0 -> PD de linea: u_izq = u + u_d, u_der = u - u_d (no cambia el equilibrio)
+//   LPD kp kd max, LSIGN 1/-1, LCAL (recalibrar sobre la pista), LMON 1/0 (monitor)
+//   Linea perdida > 300 ms con VEL activo: avance a cero sin desarmar.
+//   Valores de arranque = ganancias afinadas el 20-12-2026 (PID 16.5 450 0.03,
+//   VPI 9 3.14, MAXANG 2, DEAD 18 27). CPR y ESIGN se siguen confirmando a mano.
 // REV 2026-12-19b: ayudas para encontrar el equilibrio:
 //   BUSCAR 1/0  -> monitor del angulo para ubicar el punto de equilibrio antes de CAL
 //   AUTOTRIM 1/0 -> con ARM, ajusta TRIM lentamente hasta el punto de equilibrio real
@@ -85,7 +91,7 @@ constexpr float ARM_LIMIT = 6 * DEG;
 
 constexpr float KP_DEFAULT = 16.5f;
 constexpr float KI_DEFAULT = 450.0f;
-constexpr float KD_DEFAULT = 0.005f;
+constexpr float KD_DEFAULT = 0.03f;   // afinado 20-12-2026 (util 0.03-0.05)
 float kp = KP_DEFAULT;
 float ki = KI_DEFAULT;
 float kd = KD_DEFAULT;
@@ -95,8 +101,8 @@ float refDeg = 0.0f;
 // Lazo externo: error de velocidad (m/s) -> inclinacion (grados).
 bool velMode = false, encConfirmed = false, speedValid = false;
 float velTarget = 0, velRamp = 0, speedL = 0, speedR = 0, speedMean = 0;
-float velKp = 6.0f, velKi = 3.14f, velI = 0, velTilt = 0;
-float maxTilt = 0.6f;
+float velKp = 9.0f, velKi = 3.14f, velI = 0, velTilt = 0;   // afinado 20-12-2026
+float maxTilt = 2.0f;   // 0.6 no alcanzaba a compensar el error de CAL
 constexpr float SPEED_RAMP = 0.25f; // m/s^2
 constexpr uint32_t SPEED_US = 20000;
 uint32_t speedLast = 0;
@@ -104,7 +110,7 @@ int32_t speedCountL = 0, speedCountR = 0;
 bool speedSeeded = false;
 uint8_t badSpeed = 0;
 // Compensacion de friccion, ganancia por rueda y rampa de PWM.
-int deadL = 30, deadR = 30, slewPWM = 255;
+int deadL = 18, deadR = 27, slewPWM = 255;   // zona muerta medida con TEST el 20-12-2026
 float gainL = 1, gainR = 1;
 int rampPWM_L = 0, rampPWM_R = 0;
 bool testing = false;
@@ -169,6 +175,31 @@ constexpr float AUTOTRIM_TAU = 6.0f;       // [s] con VEL: traspaso lento de la 
 constexpr float AUTOTRIM_RATE = 0.4f;      // [grados/s] sin VEL, con la salida saturada
 float trimLearned = 0;                      // ultimo TRIM aprendido (informativo)
 
+// ==================================================
+// SEGUIMIENTO DE LINEA (HY-S301, sensores D2..D7)
+// ==================================================
+// Curva medida el 20-12-2026 (docs/datos/curva_sensor_linea_20-12-2026.csv):
+// error_medido = 1.375 * posicion_real - 4.07 mm, lineal entre -16 y +20 mm.
+const int LINE_PINS[6] = {36, 39, 34, 35, 32, 33};   // D2..D7 (todos ADC1)
+constexpr float LINE_SEP_MM = 12.0f;      // distancia entre sensores vecinos
+constexpr float LINE_THRESH = 0.15f;      // bajo esto, el sensor cuenta como blanco
+constexpr float LINE_SUM_MIN = 0.5f;      // suma minima para decir que ve la linea
+constexpr float LINE_GAIN = 1.375f;       // mm medidos por mm reales
+constexpr float LINE_OFFSET_MM = -4.07f;  // error medido con la linea en el centro
+constexpr float LINE_LOST_S = 0.3f;       // linea perdida -> avance a cero
+constexpr float LINE_N = 30.0f;           // filtro de la derivada [1/s]
+constexpr int LCAL_SAMPLES = 600;         // 3 s a 200 Hz
+int lineWhite[6] = {3485, 3519, 3577, 3626, 3617, 3573};
+int lineBlack[6] = {4095, 4095, 4095, 4095, 4095, 4095};
+int lineRaw[6] = {0};
+float lineS[6] = {0};                     // 0 = blanco, 1 = negro
+bool lineOn = false, lineSeen = false, lineHasPrev = false;
+float linePos = 0, linePrev = 0, lineDer = 0, lineU = 0, lineLost = 0;   // m, m/s, V, s
+float lineKp = 3.0f, lineKd = 4.5f, lineMax = 0.5f;   // informe: 3 V/m, 4.5 V*s/m, +-0.5 V
+int lineSign = 1;
+bool lcalActive = false;
+int lcalCount = 0, lcalMin[6], lcalMax[6];
+
 
 DRAM_ATTR static int8_t qtab[16] = {
    0,  1, -1,  0,
@@ -190,6 +221,10 @@ struct Snapshot {
   uint32_t timeUs;
   bool arm, fatal, imuOK, calOK, calActive;
   float acc[3], gyr[3];   // lectura cruda MPU: g y grados/s (diagnostico IMU)
+  // Seguimiento de linea
+  float lineS[6], linePosMm, lineDer, lineU, lineKp, lineKd, lineMax;
+  int lineRaw[6], lineWhite[6], lineBlack[6], lineSign;
+  bool lineOn, lineSeen, lcal;
   char status[56];
 };
 
@@ -199,10 +234,12 @@ struct IMU {
 };
 IMU lastImu{};          // ultima lectura valida (solo tarea de control)
 bool imuRawOn=false;    // IMU 1/0: monitor de ejes crudos (solo tarea de comunicaciones)
+bool lineMonOn=false;   // LMON 1/0: monitor del sensor de linea (solo tarea de comunicaciones)
 
 enum Kind {
   ARM, CAL, P, I, D, PID, TRIM, RESET_PID,
-  CPR_CFG, ESIGN, VEL, VOFF, VPI, MAXANG, DEAD, GAIN, RAMP, TEST, ATRIM
+  CPR_CFG, ESIGN, VEL, VOFF, VPI, MAXANG, DEAD, GAIN, RAMP, TEST, ATRIM,
+  LINE, LCAL, LPD, LSIGN
 };
 
 struct Command {
@@ -359,6 +396,72 @@ void updateVelocityControl(float dt) {
     velTilt=clip(velKp*err+velI,lo,hi);
   }
   refDeg = clip(trimDeg+velTilt,-5.0f,5.0f);
+}
+
+// ==================================================
+// SENSOR DE LINEA
+// ==================================================
+
+void resetLineFilter() {
+  lineHasPrev = false;
+  lineDer = 0;
+  lineU = 0;
+  lineLost = 0;
+}
+
+// Lee los 6 sensores, los normaliza con la calibracion y calcula la posicion
+// real de la linea [m] respecto del centro del sensor (corrigiendo ganancia y desfase).
+void readLine(float dt) {
+  float sum = 0, weighted = 0;
+  for (int i = 0; i < 6; i++) {
+    int raw = analogRead(LINE_PINS[i]);
+    lineRaw[i] = raw;
+    int span = lineBlack[i] - lineWhite[i];
+    float v = span > 0 ? (float)(raw - lineWhite[i]) / span : 0;
+    v = clip(v, 0, 1);
+    if (v < LINE_THRESH) v = 0;
+    lineS[i] = v;
+    weighted += (i - 2.5f) * LINE_SEP_MM * v;
+    sum += v;
+  }
+  lineSeen = sum > LINE_SUM_MIN;
+  if (!lineSeen) {
+    lineHasPrev = false;
+    lineDer = 0;
+    lineLost += dt;
+    return;
+  }
+  float measured = weighted / sum;
+  float x = (measured - LINE_OFFSET_MM) / LINE_GAIN * 0.001f;
+  if (lineHasPrev) {
+    float a = dt * LINE_N / (1 + dt * LINE_N);
+    lineDer += a * ((x - linePrev) / dt - lineDer);
+  } else {
+    lineDer = 0;
+  }
+  linePrev = x;
+  linePos = x;
+  lineHasPrev = true;
+  lineLost = 0;
+}
+
+// LCAL: 3 s con el robot sostenido, deslizando la tira sobre blanco y sobre la linea.
+void lineCalibrationStep() {
+  for (int i = 0; i < 6; i++) {
+    lcalMin[i] = min(lcalMin[i], lineRaw[i]);
+    lcalMax[i] = max(lcalMax[i], lineRaw[i]);
+  }
+  if (++lcalCount < LCAL_SAMPLES) return;
+  lcalActive = false;
+  int weakest = 4095;
+  for (int i = 0; i < 6; i++) {
+    weakest = min(weakest, lcalMax[i] - lcalMin[i]);
+    lineWhite[i] = lcalMin[i];
+    lineBlack[i] = max(lcalMax[i], lcalMin[i] + 200);
+  }
+  resetLineFilter();
+  snprintf(reason, sizeof(reason), weakest < 200 ? "LCAL debil: algun sensor no vio la linea"
+                                                 : "LCAL OK: ver STATUS");
 }
 
 // ==================================================
@@ -651,10 +754,11 @@ int stepPWM(int actual,int objetivo) {
   return objetivo;
 }
 
-void drive(float v) {
+// vl, vr: voltaje de cada rueda. Para girar: vl = u + u_d, vr = u - u_d.
+void drive(float vl, float vr) {
   if (!armed) { rampPWM_L=rampPWM_R=0; driveRaw(0,0); return; }
-  rampPWM_L=stepPWM(rampPWM_L,pwmCompensado(v,deadL,gainL));
-  rampPWM_R=stepPWM(rampPWM_R,pwmCompensado(v,deadR,gainR));
+  rampPWM_L=stepPWM(rampPWM_L,pwmCompensado(vl,deadL,gainL));
+  rampPWM_R=stepPWM(rampPWM_R,pwmCompensado(vr,deadR,gainR));
   driveRaw(rampPWM_L,rampPWM_R);
 }
 
@@ -671,6 +775,7 @@ void disarm(const char *why) {
   rampPWM_L = rampPWM_R = 0;
   driveRaw(0,0);
   resetVelocityControl();
+  resetLineFilter();
 
   motorV = 0;
   iOut = 0;
@@ -718,6 +823,18 @@ void publish() {
     snap.acc[j] = lastImu.a[j];
     snap.gyr[j] = lastImu.g[j] / DEG;
   }
+  for (int j = 0; j < 6; j++) {
+    snap.lineS[j] = lineS[j];
+    snap.lineRaw[j] = lineRaw[j];
+    snap.lineWhite[j] = lineWhite[j];
+    snap.lineBlack[j] = lineBlack[j];
+  }
+  snap.linePosMm = linePos * 1000;
+  snap.lineDer = lineDer;
+  snap.lineU = lineU;
+  snap.lineKp = lineKp; snap.lineKd = lineKd; snap.lineMax = lineMax;
+  snap.lineSign = lineSign;
+  snap.lineOn = lineOn; snap.lineSeen = lineSeen; snap.lcal = lcalActive;
 
   snap.l = encL * ENC_L_SIGN;
   snap.r = encR * ENC_R_SIGN;
@@ -765,6 +882,32 @@ void applyCommand(const Command &c) {
     if (!velMode) { resetVelocityControl(); iOut=0; }
     velMode=true; velTarget=c.a;
     snprintf(reason,sizeof(reason),"VEL OK");
+    return;
+  }
+  if (c.kind == LINE) {
+    lineOn = c.a > 0.5f;
+    resetLineFilter();
+    snprintf(reason,sizeof(reason), lineOn ? "LINEA ON: siguiendo la linea" : "LINEA OFF");
+    return;
+  }
+  if (c.kind == LPD) {
+    lineKp=c.a; lineKd=c.b; lineMax=c.c;
+    snprintf(reason,sizeof(reason),"LINEA PD: Kp=%.2f Kd=%.2f max=%.2f V",lineKp,lineKd,lineMax);
+    return;
+  }
+  if (c.kind == LSIGN) {
+    lineSign=(int)c.a;
+    snprintf(reason,sizeof(reason),"LINEA signo=%d",lineSign);
+    return;
+  }
+  if (c.kind == LCAL) {
+    if (armed || testing || calibrating) {
+      snprintf(reason,sizeof(reason),"LCAL rechazada: enviar STOP"); return;
+    }
+    for (int i = 0; i < 6; i++) { lcalMin[i] = 4095; lcalMax[i] = 0; }
+    lcalCount = 0;
+    lcalActive = true;
+    snprintf(reason,sizeof(reason),"LCAL: deslizar sobre blanco y linea (3 s)");
     return;
   }
   if (c.kind == VOFF) {
@@ -830,6 +973,9 @@ void applyCommand(const Command &c) {
     if (armed) return;
     if (testing) {
       snprintf(reason,sizeof(reason),"ARM rechazado: TEST activo"); return;
+    }
+    if (lcalActive) {
+      snprintf(reason,sizeof(reason),"ARM rechazado: LCAL activo"); return;
     }
     if (velMode && (!encConfirmed || !speedValid || cprL<=0 || cprR<=0)) {
       snprintf(reason,sizeof(reason),"ARM rechazado: velocidad no valida"); return;
@@ -976,9 +1122,9 @@ void help(Stream &s) {
 
   s.println("P 16.5: cambiar proporcional");
   s.println("I 450: cambiar integral");
-  s.println("D 0.005: cambiar derivativo");
+  s.println("D 0.03: cambiar derivativo");
 
-  s.println("PID 16.5 450 0.005: cambiar los tres");
+  s.println("PID 16.5 450 0.03: cambiar los tres");
 
   s.println("TRIM 0.0: ajustar angulo");
   s.println("RESET: ganancias iniciales");
@@ -986,9 +1132,9 @@ void help(Stream &s) {
   s.println("CPR n [nR]: cuentas por vuelta de rueda; STOP");
   s.println("ESIGN -1 1: confirmar signos respecto al PWM positivo; STOP");
   s.println("VEL 0: activar PI velocidad a cero; VEL 0.05: avance m/s");
-  s.println("VOFF: desactivar PI velocidad; VPI 6 3.14: ganancias externas");
-  s.println("MAXANG 0.6: limite inclinacion externa (grados)");
-  s.println("DEAD 30 30: PWM minimo L/R; GAIN 1 1: factor L/R");
+  s.println("VOFF: desactivar PI velocidad; VPI 9 3.14: ganancias externas");
+  s.println("MAXANG 2: limite inclinacion externa (grados)");
+  s.println("DEAD 18 27: PWM minimo L/R; GAIN 1 1: factor L/R");
   s.println("RAMP 255: sin rampa; 25: limitar pasos PWM por 5 ms");
   s.println("TEST 60 60 1000: PWM crudo L/R, ms; STOP, CAL, ruedas al aire");
   s.println("Sin CPR, usar CPS_L/R; RPMValidas=0");
@@ -998,6 +1144,11 @@ void help(Stream &s) {
   s.println("BUSCAR 1: monitor de angulo para ubicar el equilibrio; BUSCAR 0: salir");
   s.println("IMU 1: ejes crudos del MPU (orientacion); IMU 0: salir");
   s.println("AUTOTRIM 1: con ARM, TRIM se ajusta solo al equilibrio real; AUTOTRIM 0: fijar");
+  s.println("LINEA 1: seguir la linea (girar hacia ella); LINEA 0: apagar");
+  s.println("LMON 1: monitor del sensor de linea; LMON 0: salir");
+  s.println("LCAL: recalibrar sensor 3 s (STOP; deslizar sobre blanco y linea)");
+  s.println("LPD 3 4.5 0.5: Kp [V/m], Kd [V*s/m], maximo [V] del PD de linea");
+  s.println("LSIGN 1 o -1: invertir el sentido de giro hacia la linea");
   s.println("HELP: mostrar comandos");
 
   s.println("Rango P: 0 a 60");
@@ -1037,6 +1188,12 @@ void reportStatus(Stream &s) {
     x.minLeft,x.minRight,x.gainLeft,x.gainRight,x.slew,(int)x.autoT,
     x.arm ? "ARMADO" : (x.test ? "TEST" : "PARADO"), x.status);
   s.println(b);
+  snprintf(b, sizeof(b),
+    "LINEA=%d LPD=%.2f,%.2f,%.2f LSIGN=%d | blanco=%d,%d,%d,%d,%d,%d negro=%d,%d,%d,%d,%d,%d",
+    (int)x.lineOn, x.lineKp, x.lineKd, x.lineMax, x.lineSign,
+    x.lineWhite[0], x.lineWhite[1], x.lineWhite[2], x.lineWhite[3], x.lineWhite[4], x.lineWhite[5],
+    x.lineBlack[0], x.lineBlack[1], x.lineBlack[2], x.lineBlack[3], x.lineBlack[4], x.lineBlack[5]);
+  s.println(b);
 }
 
 void report(Stream &s, const Snapshot &x, float cpsL, float cpsR) {
@@ -1045,7 +1202,7 @@ void report(Stream &s, const Snapshot &x, float cpsL, float cpsR) {
   bool rpmValidas = x.cprLeft > 0 && x.cprRight > 0;
   float rpmL = rpmValidas ? 60.0f * cpsL / x.cprLeft : 0.0f;
   float rpmR = rpmValidas ? 60.0f * cpsR / x.cprRight : 0.0f;
-  char b[650];
+  char b[800];
   snprintf(b, sizeof(b),
     "Angulo:%.3f\tReferencia:%.3f\tP:%.3f\tI:%.3f\tD:%.3f"
     "\tVoltaje:%.3f\tGiro:%.3f\tPWM_L:%d\tPWM_R:%d"
@@ -1053,14 +1210,16 @@ void report(Stream &s, const Snapshot &x, float cpsL, float cpsR) {
     "\tRPM_L:%.2f\tRPM_R:%.2f\tRPMValidas:%d\tArm:%d\tFallo:%d\tt_ms:%lu"
     "\tAnguloBruto:%.3f\tOffset:%.3f\tIMU_OK:%d\tCalibrado:%d\tCalibrando:%d"
     "\tVel_L:%.3f\tVel_R:%.3f\tVel:%.3f\tVelRef:%.3f\tVelCmd:%.3f\tInclinacionVel:%.3f"
-    "\tVelOn:%d\tVelOK:%d\tTest:%d",
+    "\tVelOn:%d\tVelOK:%d\tTest:%d"
+    "\tLinea_mm:%.2f\tLineaVe:%d\tLineaU:%.3f\tLineaOn:%d",
     x.ang, x.trim, x.up, x.ui, x.ud, x.v, x.gyro,
     x.pwmL, x.pwmR, (long)x.l, (long)x.r, cpsL, cpsR,
     rpmL, rpmR, (int)rpmValidas, (int)x.arm, (int)x.fatal,
     (unsigned long)(x.timeUs / 1000UL),
     x.rawAng, x.offsetAng, (int)x.imuOK, (int)x.calOK, (int)x.calActive,
     x.speedLeft,x.speedRight,x.speedAvg,x.ramp,x.target,x.tilt,
-    (int)x.vel,(int)x.speedOK,(int)x.test);
+    (int)x.vel,(int)x.speedOK,(int)x.test,
+    x.lineSeen ? x.linePosMm : 0.0f, (int)x.lineSeen, x.lineU, (int)x.lineOn);
   s.println(b);
 }
 
@@ -1202,6 +1361,14 @@ void parseCommand(
     } else s.println("IMU OFF");
     return;
   }
+  if (!b && a && !strcmp(op,"LMON") && (!strcmp(a,"0") || !strcmp(a,"1"))) {
+    lineMonOn=strcmp(a,"1")==0;
+    if (lineMonOn) {
+      telemetryOn=false;
+      s.println("LMON ON: sensores 0=blanco 1=negro; linea en mm (+ hacia D7, - hacia D2).");
+    } else s.println("LMON OFF");
+    return;
+  }
   if (getSnapshot().fatal) {
     s.println("FALLO: revisar hardware y reiniciar");
     return;
@@ -1240,6 +1407,14 @@ void parseCommand(
     else {cmd.kind=RAMP;ok=inRange(cmd.a,1,255);}
   } else if (!b && a && !strcmp(op,"AUTOTRIM") && (!strcmp(a,"0") || !strcmp(a,"1"))) {
     cmd.kind = ATRIM; cmd.a = strcmp(a,"1")==0 ? 1 : 0; ok = true;
+  } else if (!b && a && !strcmp(op,"LINEA") && (!strcmp(a,"0") || !strcmp(a,"1"))) {
+    cmd.kind = LINE; cmd.a = strcmp(a,"1")==0 ? 1 : 0; ok = true;
+  } else if (!a && !strcmp(op,"LCAL")) {
+    cmd.kind = LCAL; ok = true;
+  } else if (!b && !strcmp(op,"LSIGN") && parseFloat(a,cmd.a)) {
+    cmd.kind = LSIGN; ok = fabsf(cmd.a)==1;
+  } else if (!strcmp(op,"LPD") && parseFloat(a,cmd.a) && parseFloat(b,cmd.b) && parseFloat(c,cmd.c)) {
+    cmd.kind = LPD; ok = inRange(cmd.a,0,100) && inRange(cmd.b,0,20) && inRange(cmd.c,0,2);
   } else if (!a && !strcmp(op, "RESET")) {
 
     cmd.kind = RESET_PID;
@@ -1418,7 +1593,8 @@ void commTask(void *) {
       if ((!hasPrevious || strcmp(x.status, previous.status) != 0) &&
           (!strncmp(x.status,"CAL",3)||!strncmp(x.status,"ARM rechazado",13)||
            !strncmp(x.status,"TEST",4)||!strncmp(x.status,"VEL",3)||!strncmp(x.status,"CONFIG",6)||
-           !strncmp(x.status,"AUTOTRIM",8))) {
+           !strncmp(x.status,"AUTOTRIM",8)||!strncmp(x.status,"LINEA",5)||
+           !strncmp(x.status,"LCAL",4))) {
         Serial.println(x.status);
         if (connected) BT.println(x.status);
       }
@@ -1449,6 +1625,28 @@ void commTask(void *) {
                  x.acc[0], x.acc[1], x.acc[2], x.gyr[0], x.gyr[1], x.gyr[2]);
         Serial.println(g);
         if (connected) BT.println(g);
+      }
+      // LMON: sensores normalizados y posicion de la linea, 5 veces por segundo
+      static uint32_t lastLine = 0;
+      if (lineMonOn && millis() - lastLine >= 200) {
+        lastLine = millis();
+        char g[160];
+        if (x.lineSeen) {
+          snprintf(g, sizeof(g), "LMON D2..D7= %.2f %.2f %.2f %.2f %.2f %.2f | linea=%+6.1f mm | u_d=%+.3f V%s",
+                   x.lineS[0], x.lineS[1], x.lineS[2], x.lineS[3], x.lineS[4], x.lineS[5],
+                   x.linePosMm, x.lineU, x.lcal ? " | LCAL" : "");
+        } else {
+          snprintf(g, sizeof(g), "LMON D2..D7= %.2f %.2f %.2f %.2f %.2f %.2f | SIN LINEA | crudo D4=%d D5=%d%s",
+                   x.lineS[0], x.lineS[1], x.lineS[2], x.lineS[3], x.lineS[4], x.lineS[5],
+                   x.lineRaw[2], x.lineRaw[3], x.lcal ? " | LCAL" : "");
+        }
+        Serial.println(g);
+        if (connected) BT.println(g);
+      }
+      // LCAL OK: mostrar la nueva calibracion
+      if (hasPrevious && previous.lcal && !x.lcal) {
+        reportStatus(Serial);
+        if (connected) reportStatus(BT);
       }
       // AUTOTRIM: informar el TRIM aprendido cada 2 s
       if (x.autoT && x.arm && millis() - lastTrimMsg >= 2000) {
@@ -1495,7 +1693,8 @@ void setup() {
   Serial.println(btOK ? "Bluetooth: Balancin_PID" : "Bluetooth no disponible; USB activo");
 
   Serial.println("=========================");
-  Serial.println("BALANCIN 32 MM - REV 2026-12-19");
+  Serial.println("BALANCIN 32 MM - REV 2026-12-20 (seguimiento de linea)");
+  analogReadResolution(12);   // sensor de linea: 0..4095
   Serial.println("RUEDAS 32 MM");
   Serial.println("=========================");
 
@@ -1558,7 +1757,7 @@ void setup() {
     xTaskCreatePinnedToCore(
       commTask,
       "Comunicacion",
-      4096,
+      8192,
       nullptr,
       1,
       nullptr,
@@ -1650,6 +1849,7 @@ void loop() {
   if (stop) {
 
     disarm("PARO MANUAL");
+    lcalActive = false;
     if (calibrating) {
       calibrating = false;
       calibrated = false;
@@ -1729,6 +1929,7 @@ void loop() {
   }
 
   updateSpeed(now);
+  readLine(dt);
 
   // Aplicar nuevos valores PID
   Command cmd;
@@ -1738,6 +1939,10 @@ void loop() {
   ) {
 
     applyCommand(cmd);
+  }
+
+  if (lcalActive) {
+    lineCalibrationStep();
   }
 
   if (calibrating) {
@@ -1839,8 +2044,22 @@ void loop() {
     V_LIMIT
   );
 
+  // ================================================
+  // SEGUIMIENTO DE LINEA (PD): diferencia de voltaje entre ruedas
+  // ================================================
+  float ud = 0;
+  if (lineOn && lineSeen) {
+    ud = clip(lineSign * (lineKp * linePos + lineKd * lineDer), -lineMax, lineMax);
+  }
+  // Linea perdida: dejar de avanzar, sin desarmar (sigue equilibrando).
+  if (lineOn && !lineSeen && lineLost > LINE_LOST_S && velMode && velTarget != 0) {
+    velTarget = 0;
+    snprintf(reason, sizeof(reason), "LINEA perdida: avance a cero; VEL para seguir");
+  }
+  lineU = ud;
+
   // Aplicar control a los dos motores
-  drive(motorV);
+  drive(motorV + ud, motorV - ud);
 
   publish();
 }

@@ -8,22 +8,31 @@ Habla siempre en **español**, en lenguaje simple y paso a paso: quien trabaja a
 electrónica y control. Antes de pedir que se energice el robot, explica qué se va a probar y qué
 debería verse.
 
-## Estado actual (19-12-2026)
+## Estado actual (20-12-2026)
 
-- **Equilibrio + PI de velocidad funcionando**: 35,81 s de controlador activo; entre 2,8 y 25,5 s,
-  ángulo RMS 0,64° e inclinación máxima 1,84°. Meta siguiente: 3 ensayos de 60 s sin tocar el robot.
-- Firmware actual: `src/balancin/main.cpp` (antes `Balancin_32mm_Final.ino`, REV 2026-12-19b).
-  Añade `BUSCAR 1/0` (monitor para ubicar el punto de equilibrio antes de CAL) y `AUTOTRIM 1/0`
-  (aprende el TRIM mientras el robot equilibra). **Compila** (19-12-2026, core Arduino 3.x de
-  pioarduino; RAM 13,7 %, flash 36,6 %), pero aún **no se ha probado en el robot**.
-- **Seguimiento de línea**: aún no integrado al firmware. Curva del sensor medida el 20-12-2026
+- **Equilibrio + PI de velocidad funcionando**: récord 219,6 s (ensayo G) y cuatro ensayos de más
+  de 60 s sin tocar el robot (H2, H3, H6 e I): **meta de 60 s cumplida**.
+- **Problema abierto**: con el firmware REV 2026-12-20 y el robot solo por USB, aparece
+  `FALLO lectura IMU` a los ~7 s de encender. Hipótesis y plan en `docs/Bitacora_seguidor_linea.md`
+  (primero: desconectar VCC e IR del sensor de línea y repetir STATUS).
+- Firmware actual: `src/balancin/main.cpp` (antes `Balancin_32mm_Final.ino`). Incluye `BUSCAR 1/0`
+  (ubicar el punto de equilibrio antes de CAL) y `AUTOTRIM 1/0` (aprende el TRIM mientras equilibra).
+- **Firmware REV 2026-12-20** (cargado; el seguimiento de línea aún no se prueba): seguimiento de línea integrado y
+  ganancias afinadas como valores de arranque (PID 16,5/450/0,03, VPI 9/3,14, MAXANG 2, DEAD 18 27;
+  CPR y ESIGN se siguen enviando a mano). Comandos nuevos: `LINEA 1/0`, `LMON 1/0` (monitor),
+  `LCAL` (recalibrar 3 s, sin armar), `LPD kp kd max` (por defecto 3 4.5 0.5, del informe; la
+  posición ya se corrige por ganancia y desfase en el firmware), `LSIGN 1/-1` (sentido de giro,
+  sin verificar). Telemetría agrega `Linea_mm`, `LineaVe`, `LineaU`, `LineaOn`.
+- **Seguimiento de línea**: curva del sensor medida el 20-12-2026
   con `src/pruebas/curva_sensor_linea/` (datos en `docs/datos/`, gráficos en `docs/figuras/`):
   rango lineal −16 a +20 mm, ganancia 1,38 mm medidos por mm real, desfase −4,1 mm (error cero con
   la línea a +3 mm), satura en ±25–30 mm y pierde la línea más allá de ±30 mm. Contraste bajo:
   blanco ≈ 3500–3600 y negro ≈ 4095 cuentas (los 6 LED IR encienden); muy sensible a la altura.
   Calibración usada: `calBlanco = {3485, 3519, 3577, 3626, 3617, 3573}`, `calNegro = 4095` en los 6.
-  Por la ganancia 1,38, el Kp de línea del informe (3 V/m) equivale a ~2,2 V/m.
+  El firmware divide por 1,375 y resta el desfase, así que `LPD` usa las unidades del informe (V/m).
 - La app Android no existe todavía; se prueba con "Serial Bluetooth Terminal" (Android).
+- **Pista**: línea negra sobre superficie mate, con curva en "S" (según el informe). Faltan sus medidas
+  (ancho de cinta, radios, largo): anotarlas en `docs/Parametros_y_calibraciones.md`, sección 4.
 
 ## Hardware
 
@@ -93,16 +102,19 @@ Si se cambia un cable o un motor, rehacer el diagnóstico (TEST / ENC) antes de 
   sensores). Sobre blanco la lectura es baja y sobre negro alta. El pin IR del HY-S301 va a **+3,3 V**
   (con IR a GND la salida queda fija). Pérdida de línea > 300 ms ⇒ detener avance sin desarmar.
 
-## Ganancias de referencia (las que lograron 35,8 s)
+## Ganancias finales (valores de arranque del firmware REV 2026-12-20)
 
-Mejor resultado al 20-12-2026 (ensayo G): **219,6 s**, RMS 0,12–0,30° en reposo, 12 empujones de hasta
-15,5° recuperados. Historia completa y razonamiento en `docs/Bitacora_sintonizacion_PID.md`.
+Mejor resultado al 20-12-2026 (ensayo G, VPI 11,5): **219,6 s**, RMS 0,12–0,30° en reposo, 12 empujones
+de hasta 15,5° recuperados. Con VPI 11,5 aparecieron rachas espontáneas (H2, H3), por eso quedó VPI 9
+(ensayo I: 75 s, sin registro). Historia y razonamiento en `docs/Bitacora_sintonizacion_PID.md`; todos
+los valores y calibraciones juntos en `docs/Parametros_y_calibraciones.md`.
 
 | Lazo | Kp | Ki | Kd | Otros |
 |---|---|---|---|---|
 | Angular (PID) | 16,5 | 450 | 0,03 (útil 0,03–0,05; ≥ 0,1 falla) | salida ±6 V |
-| Velocidad (PI) | 11,5 | 3,14 | — | MAXANG 2° (0,6° no compensa el error de CAL) |
+| Velocidad (PI) | 9 (6 deriva, 11,5 provoca rachas) | 3,14 | — | MAXANG 2° (0,6° no compensa el error de CAL) |
 | Zona muerta | — | — | — | DEAD 18 27 (medida con TEST, ruedas al aire) |
+| Línea (PD) | 3 V/m | — | 4,5 V·s/m | ±0,5 V, LSIGN 1; del informe, **sin ajustar** |
 
 Ki = 300 empeoró (bamboleo lento): no bajar Ki sin revisar el lazo de velocidad.
 
@@ -110,25 +122,24 @@ Ajustes por comando quedan en RAM. Cambiar **una ganancia por ensayo** y registr
 
 ## Puesta en marcha (comandos por Monitor Serie 115200 LF o Bluetooth)
 
+Con el firmware REV 2026-12-20 las ganancias ya vienen cargadas; CPR y ESIGN se envían a mano.
+
 ```
 STOP
 TELEM 0
-BUSCAR 1        (ubicar el punto de equilibrio; luego BUSCAR 0)
+BUSCAR 1        (ubicar el punto de equilibrio, quieto=SI)
 CAL             (robot quieto en su equilibrio)
+BUSCAR 0
 ESIGN -1 1
 CPR 1440 1440
-PID 16.5 450 0.03
-VPI 11.5 3.14
-MAXANG 2
-DEAD 18 27
-GAIN 1 1
-RAMP 255
 VEL 0
-STATUS
+AUTOTRIM 1
+STATUS          (Kd=0.030 VPI=9.00,3.14 MAXANG=2.00 DEAD=18,27; armar con el ángulo entre -1 y +1)
 TELEM 1
 ARM
-AUTOTRIM 1      (opcional; cuando TRIM se estabilice, AUTOTRIM 0 y anotar el valor)
 ```
+
+Seguimiento de línea, ya equilibrando: `LINEA 1` y luego `VEL 0.05`. Monitor del sensor sin armar: `LMON 1`.
 
 CAL vuelve TRIM a 0: después de cada CAL, enviar `TRIM <valor aprendido>`.
 

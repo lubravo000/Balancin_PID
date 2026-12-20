@@ -161,9 +161,11 @@ Los empujones de hasta 8° se recuperan en 1–3 s. Los de 12–15° también se
 
 **Ensayo I (VPI 9 3,14).** El robot equilibró 1 min 15 s (75 s), según lo informado por la persona. No hay registro de telemetría, así que no se puede saber si aparecieron rachas. Con este ensayo hay cuatro corridas de más de 60 s sin tocar el robot (H2, H3, H6 e I), y se da por cumplida la meta de equilibrio. Falta un ensayo registrado con VPI 9 para elegir entre 9 y 11,5.
 
+**Valores finales (20-12-2026).** Quedaron como valores de arranque del firmware REV 2026-12-20: **PID 16,5 / 450 / 0,03, VPI 9 / 3,14, MAXANG 2° y DEAD 18 27**. VPI 9 es el punto medio entre 6 (vaivén y deriva, ensayo F) y 11,5 (rachas espontáneas, H2 y H3). Falta un ensayo grabado con VPI 9 para confirmarlo con telemetría. La tabla completa de parámetros y calibraciones está en `Parametros_y_calibraciones.md`.
+
 ## Registro de ensayos de equilibrio
 
-El mejor resultado es el ensayo 2 (Kd = 0,05): 96 s, RMS 0,76°, máximo 2,8°. Los registros están en `logs/` del repositorio local; la carpeta no se sube a GitHub.
+El mejor resultado es el ensayo 2 (Kd = 0,05): 96 s, RMS 0,76°, máximo 2,8°. Los registros principales están copiados en `docs/datos/registros/` (índice en su `README.md`); la carpeta `logs/` es local.
 
 | # | Hora y registro | Kp / Ki / Kd | Lazo vel. / AUTOTRIM | Superficie | Duración | RMS ángulo | Máx. abs. | V RMS | Final |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
