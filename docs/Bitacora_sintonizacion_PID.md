@@ -4,7 +4,7 @@
 
 ## Resumen
 
-Al cierre del 19-12-2026, el robot equilibra **96 s seguidos** con PID angular Kp = 16,5, Ki = 450, Kd = 0,05, con ángulo RMS 0,76° e inclinación máxima 2,8°. El ensayo de referencia anterior, con la IMU en su montaje original, había logrado 35,8 s.
+Al 20-12-2026, el robot equilibra **219,6 s** y se recupera de 12 empujones de hasta 15,5° (sección "Sesión del 20-12-2026"). Al cierre del 19-12-2026, el robot equilibraba **96 s seguidos** con PID angular Kp = 16,5, Ki = 450, Kd = 0,05, con ángulo RMS 0,76° e inclinación máxima 2,8°. El ensayo de referencia anterior, con la IMU en su montaje original, había logrado 35,8 s.
 
 El resultado se logró en tres pasos. Primero se corrigió la orientación de la IMU, que había cambiado de montaje: se identificó el eje correcto y se verificó el signo. Después se subió Kd de 0,005 a 0,05, porque los registros mostraron que la acción derivativa era prácticamente nula. Por último se hizo más robusta la calibración (CAL) frente al ruido del acelerómetro.
 
@@ -95,6 +95,52 @@ Las ganancias reales se evaluaron con el mismo polinomio del Anexo II, P(s) = a4
 Según el modelo, la oscilación residual se debe sobre todo a **Ki = 450**, 4,5 veces el valor de diseño. Subir Kd mejora poco el amortiguamiento (0,19 a 0,21), mientras que bajar Ki a 200–300 lo duplica. En la práctica, en cambio, Kd = 0,05 sí mejoró mucho el comportamiento, probablemente por efectos no modelados: ruido, zona muerta y fricción.
 
 El modelo tiene limitaciones. Usa r = 0,021 m, mientras las ruedas actuales miden 32 mm de diámetro (r = 0,016 m). Además, la altura del centro de masa es una estimación (6 cm) y el modelo no incluye zona muerta ni fricción. Por eso se usa como guía de dirección y no como valor exacto.
+
+## Sesión del 20-12-2026: ajuste de los lazos externos
+
+Con **Kp 16,5 / Ki 450 / Kd 0,03, DEAD 18/27, VPI 11,5/3,14 y MAXANG 2°**, el robot equilibró **219,6 s** y se recuperó de **12 empujones de hasta 15,5°**. En reposo, el ángulo RMS fue de 0,12–0,30°. En esta sesión se ajustaron sobre todo los elementos que rodean al PID: límite del lazo de velocidad, zona muerta y ganancia de velocidad. Cada ensayo cambió una sola cosa.
+
+| Ensayo | Cambio respecto del anterior | Duración | Resultado y diagnóstico |
+| --- | --- | --- | --- |
+| 6 | Kd 0,1 (MAXANG 0,6) | 9,4 s y 1,8 s | Escape: CAL desplazado más de 0,6°; el lazo de velocidad llegó a su tope (0,60), I saturó en ~1 s y el robot alcanzó 0,49 m/s, el máximo físico (~0,50 m/s) |
+| 7 | Kd 0,75 | 4,1 s | El mismo escape. Kd 0,75 multiplicó D por 15 (0,39 V RMS); no es concluyente |
+| A | Kd 0,05 y **MAXANG 2°** | 107,2 s | Sin escape. RMS 0,3–0,5° en reposo, pero con ráfagas crecientes de 3,2–4,2 Hz; la cuarta lo botó |
+| B | **Ki 300** | 17,5 s | Peor: bamboleo lento. El ángulo no sigue la referencia del lazo de velocidad, que satura en 2° |
+| C | Kd 0,1 (Ki 450) | 2,4 s | Escape hacia adelante al inicio |
+| D | Kd 0,04 | 31,4 s | Detenido a mano, RMS 0,55° |
+| E | **Kd 0,03** | 138,8 s | No cayó; se recuperó de ±12°. Tambaleo pequeño con el robot quieto |
+| F | **DEAD 18 27** (zona muerta medida) | 106,3 s | **RMS 0,50°** sin ráfagas. Vaivén de avance y retroceso (período 1,9 s, ±0,26 m/s), deriva de 0,9 m |
+| G | **VPI 11,5 3,14** | **219,6 s** | RMS 0,12–0,30° en reposo. 12 empujones recuperados; posición entre −0,51 y +0,26 m |
+
+El intento de Kd 0,1 previo al ensayo C se descartó: el comando `PID` fue rechazado y el robot siguió con Ki 300 / Kd 0,05. Desde esta sesión, el firmware acepta coma decimal y muestra el texto del comando que rechaza.
+
+### Razonamiento de cada cambio
+
+1. **MAXANG de 0,6° a 2°.** Un CAL hecho a mano deja 1–2° de error respecto del equilibrio real. Con un límite de 0,6°, el lazo de velocidad no podía compensarlo, y con Ki = 450 el término I crece unos 6 V/s con 0,8° de error. El diseño en Simulink usaba ±5°.
+2. **Ki 300 se descartó.** El modelo del Anexo II predecía más amortiguamiento (ζ de 0,20 a 0,34). En el robot empeoró, porque ese modelo solo incluye el lazo angular: el término I es el que hace que el ángulo siga rápido la referencia del lazo de velocidad. El resultado muestra el límite del modelo reducido.
+3. **Kd: rango útil 0,03–0,05.** Los dos intentos con Kd ≥ 0,1 fallaron en segundos. Entre 0,03 y 0,05, el término D aporta solo 0,01–0,02 V RMS, así que una sola corrida no distingue entre ambos.
+4. **Zona muerta medida, no supuesta.** Con `DEAD 0 0` y las ruedas en el aire, `TEST` a PWM 15, 20, 25 y 30 mostró que la rueda izquierda arranca entre 15 y 20 (342 cuentas a PWM 20) y la derecha entre 25 y 30 (585 cuentas a PWM 30). `DEAD 30 30` sobrecompensaba la izquierda en ~0,3 V. Con el robot quieto, cada corrección chica se convertía en un golpe de PWM de ±30–40, y eso producía el tambaleo.
+5. **VPI de 6 a 11,5.** En la tabla de Simulink del PI de velocidad, Kp,v = 0,1 rad/(m/s) (≈ 6 °/(m/s), el valor que se usaba) daba 64 % de sobreimpulso, y Kp,v = 0,2 (≈ 11,5 °/(m/s)) daba 37 %. Con el valor de diseño, el vaivén de avance y retroceso se redujo y la posición quedó dentro de ±0,5 m.
+
+### Respuesta a empujones (ensayo G)
+
+| Inicio [s] | Pico [°] | Recuperación a ±1° [s] | Tiempo con voltaje saturado [s] |
+| --- | --- | --- | --- |
+| 96,5 | −3,2 | 1,6 | 0 |
+| 115,3 | −4,8 | 2,1 | 0 |
+| 121,3 | −12,9 | 8,2 | 0,16 |
+| 134,1 | −3,5 | 0,9 | 0 |
+| 138,3 | −4,6 | 2,2 | 0 |
+| 146,0 | −9,3 | 3,0 | 0,12 |
+| 156,5 | +15,5 | 10,9 | 0,08 |
+| 176,1 | −5,1 | 1,5 | 0 |
+| 179,6 | −8,0 | 2,3 | 0 |
+| 188,1 | −5,0 | 1,9 | 0 |
+| 192,7 | +7,4 | 2,6 | 0,04 |
+| 197,1 | +14,2 | 16,6 | 0,24 |
+| 218,5 | +30,8 | — | 0,72 (caída) |
+
+Los empujones de hasta 8° se recuperan en 1–3 s. Los de 12–15° también se recuperan, pero oscilan durante 8–17 s antes de calmarse. El último pasó los 30° con el voltaje saturado 0,7 s y desarmó el robot.
 
 ## Registro de ensayos de equilibrio
 

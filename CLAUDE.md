@@ -90,13 +90,16 @@ Si se cambia un cable o un motor, rehacer el diagnóstico (TEST / ENC) antes de 
 
 ## Ganancias de referencia (las que lograron 35,8 s)
 
-Mejor resultado al 19-12-2026 (IMU remontada): **Kd = 0,05** → 96 s sin lazo de velocidad, RMS 0,76°.
-Historia completa y razonamiento en `docs/Bitacora_sintonizacion_PID.md`.
+Mejor resultado al 20-12-2026 (ensayo G): **219,6 s**, RMS 0,12–0,30° en reposo, 12 empujones de hasta
+15,5° recuperados. Historia completa y razonamiento en `docs/Bitacora_sintonizacion_PID.md`.
 
 | Lazo | Kp | Ki | Kd | Otros |
 |---|---|---|---|---|
-| Angular (PID) | 16,5 | 450 | 0,05 (antes 0,005) | salida ±6 V |
-| Velocidad (PI) | 6 | 3,14 | — | MAXANG 0,6° |
+| Angular (PID) | 16,5 | 450 | 0,03 (útil 0,03–0,05; ≥ 0,1 falla) | salida ±6 V |
+| Velocidad (PI) | 11,5 | 3,14 | — | MAXANG 2° (0,6° no compensa el error de CAL) |
+| Zona muerta | — | — | — | DEAD 18 27 (medida con TEST, ruedas al aire) |
+
+Ki = 300 empeoró (bamboleo lento): no bajar Ki sin revisar el lazo de velocidad.
 
 Ajustes por comando quedan en RAM. Cambiar **una ganancia por ensayo** y registrar telemetría.
 
@@ -109,10 +112,10 @@ BUSCAR 1        (ubicar el punto de equilibrio; luego BUSCAR 0)
 CAL             (robot quieto en su equilibrio)
 ESIGN -1 1
 CPR 1440 1440
-PID 16.5 450 0.005
-VPI 6 3.14
-MAXANG 0.6
-DEAD 30 30
+PID 16.5 450 0.03
+VPI 11.5 3.14
+MAXANG 2
+DEAD 18 27
 GAIN 1 1
 RAMP 255
 VEL 0

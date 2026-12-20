@@ -1110,6 +1110,16 @@ void parseCommand(
 
   char *save = nullptr;
 
+  // Copia del texto recibido, para mostrarlo si el comando se rechaza.
+  char orig[64];
+  snprintf(orig, sizeof(orig), "%s", line);
+
+  // Aceptar coma decimal (teclado en espanol): "PID 16,5 450 0,1" = "PID 16.5 450 0.1".
+  // Los argumentos se separan solo con espacios, asi que la coma no tiene otro uso.
+  for (char *j = line; *j; j++) {
+    if (*j == ',') *j = '.';
+  }
+
   char *op = strtok_r(line, " \t", &save);
 
   if (!op) {
@@ -1284,7 +1294,9 @@ void parseCommand(
 
   if (!ok) {
 
-    s.println("ERROR: comando o valor invalido");
+    s.print("ERROR: comando o valor invalido: '");
+    s.print(orig);
+    s.println("'");
 
     return;
   }
